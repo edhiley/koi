@@ -32,7 +32,7 @@ export class Batch {
   // zSlope    extra height gained from the -axis end to the +axis end
   // s0, ds    body-space position and extent (koi pattern lookup); for things
   //           afloat, the point (x, y) where they ride the water
-  // p0        lateral scale for BODY, gloss for PLAIN, strength for BLOB
+  // p0        lateral scale for BODY, gloss for PLAIN, strength for BLOB, speaker icon for PAD
   // seed, thA, thB   pattern seed and patch thresholds
   // c0, c1, c2       colours
   add(o) {

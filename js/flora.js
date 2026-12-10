@@ -58,6 +58,22 @@ export function createFlora(rand) {
     });
   }
 
+  // Each pad has a note of its own: the bigger the pad, the lower the note.
+  [...pads].sort((a, b) => b.r - a.r).forEach((p, i) => { p.note = i; });
+
+  // One pad carries the sound switch: the biggest that is clear of the
+  // blossoms and of the edges, judged for a narrow screen, where things crowd.
+  // It goes last in the list, so it is drawn over any neighbour that overlaps.
+  const NARROW = 0.45;
+  const clear = (p) => Math.min(
+    Math.min(p.x, 1 - p.x) * NARROW - p.r, Math.min(p.y, 1 - p.y) - p.r,
+    ...lilies.map((l) => Math.hypot((l.x - p.x) * NARROW, l.y - p.y) - l.r * 1.3 - p.r * 0.8));
+  const roomy = pads.filter((p) => clear(p) >= 0);
+  const speaker = roomy.length
+    ? roomy.reduce((a, b) => (b.r > a.r ? b : a))
+    : pads.reduce((a, b) => (clear(b) > clear(a) ? b : a));
+  pads.push(...pads.splice(pads.indexOf(speaker), 1));
+
   const tufts = [];
   for (let i = 0; i < 7; i++) {
     const blades = [];
@@ -73,7 +89,7 @@ export function createFlora(rand) {
     }
     tufts.push({ x: rand.range(0.06, 0.94), y: rand.range(0.06, 0.94), blades });
   }
-  return { pads, lilies, tufts };
+  return { pads, lilies, tufts, speaker };
 }
 
 const scale = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
@@ -138,25 +154,59 @@ export function emitPlants(flora, batch, t, aspect) {
   }
 }
 
-export function emitSurface(flora, batch, t, aspect) {
-  // Everything here floats. A slow swell carries neighbours along together,
-  // and each pad adds a small wander and turn of its own on top. Each part
-  // also carries the centre of the thing it belongs to (s0, ds), which is
-  // where the renderer reads the waves and ripples that nudge it.
-  const bob = (o) => {
-    const x = o.x * aspect, y = o.y;
-    return [
-      x + 0.013 * Math.sin(t * 0.21 + x * 2.6 + y * 1.9) + 0.005 * Math.sin(t * o.wx + o.phase),
-      y + 0.011 * Math.cos(t * 0.17 + y * 2.8 - x * 1.7) + 0.005 * Math.cos(t * o.wy + o.phase * 1.7),
-      o.rot + 0.11 * Math.sin(t * o.wr + o.phase) + 0.05 * Math.sin(t * o.wr * 2.3 + o.phase * 2.1),
-    ];
-  };
+// Where a floating thing is now, and which way it is turned. A slow swell
+// carries neighbours along together, and each adds a small wander and turn of
+// its own on top.
+function afloat(o, t, aspect) {
+  const x = o.x * aspect, y = o.y;
+  return [
+    x + 0.013 * Math.sin(t * 0.21 + x * 2.6 + y * 1.9) + 0.005 * Math.sin(t * o.wx + o.phase),
+    y + 0.011 * Math.cos(t * 0.17 + y * 2.8 - x * 1.7) + 0.005 * Math.cos(t * o.wy + o.phase * 1.7),
+    o.rot + 0.11 * Math.sin(t * o.wr + o.phase) + 0.05 * Math.sin(t * o.wr * 2.3 + o.phase * 2.1),
+  ];
+}
+
+// The pad at (x, y), if there is one: the topmost where two overlap.
+export function padAt(flora, x, y, t, aspect) {
+  return flora.pads.findLast((p) => {
+    const [px, py] = afloat(p, t, aspect);
+    return Math.hypot(x - px, y - py) < p.r;
+  });
+}
+
+const UNDER = 0.4;  // how near a pad's middle a fish must pass to sound it, as a fraction of the pad's radius
+const REST = 20;    // seconds before the same pad will sound for a fish again
+const GAP = 3;      // seconds of quiet after any pad has sounded for a fish
+
+// A pad sounds its note as a fish noses in underneath: louder for a fish
+// swimming high. play(pad, x, strength) is called for each one that sounds.
+export function soundPads(flora, koi, t, aspect, play) {
+  for (const p of flora.pads) {
+    const [x, y] = afloat(p, t, aspect);
+    let top = 0;
+    for (const k of koi) if (Math.hypot(k.x - x, k.y - y) < p.r * UNDER) top = Math.max(top, k.z);
+    if (top && !p.under && t >= (p.rested || 0) && t >= (flora.quiet || 0)) {
+      play(p, x, 0.45 + 0.55 * Math.min(1, Math.max(0, (top - 0.25) / 0.45)));
+      p.rested = t + REST;
+      flora.quiet = t + GAP;
+    }
+    p.under = top > 0;
+  }
+}
+
+export function emitSurface(flora, batch, t, aspect, soundOn) {
+  // Each part of a floating thing also carries the centre of the thing it
+  // belongs to (s0, ds), which is where the renderer reads the waves and
+  // ripples that nudge it.
+  const bob = (o) => afloat(o, t, aspect);
 
   for (const p of flora.pads) {
     const [x, y, rot] = bob(p);
     batch.add({
       kind: PAD, x, y, ax: Math.cos(rot) * p.r, ay: Math.sin(rot) * p.r, hw: p.r,
       z: 1, s0: x, ds: y, seed: p.seed, c0: scale(PAD_LIGHT, p.shade), c1: scale(PAD_DARK, p.shade),
+      // The switch pad shows a speaker (1 silent, 2 sounding), kept upright by undoing the pad's own turn.
+      p0: p === flora.speaker ? (soundOn ? 2 : 1) : 0, thA: p.rot,
     });
   }
 

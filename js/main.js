@@ -9,7 +9,8 @@
 import * as S from "./shaders.js";
 import { Batch, STRIDE, rng } from "./batch.js";
 import { createKoi } from "./koi.js";
-import { createFlora, updatePlants, emitPlants, emitSurface } from "./flora.js";
+import { createFlora, updatePlants, emitPlants, emitSurface, padAt, soundPads } from "./flora.js";
+import { createSound } from "./sound.js";
 
 const KOI_COUNT = 8;
 const MAX_DPR = 2;
@@ -179,6 +180,8 @@ const waveData = new Float32Array(WAVES.flatMap(([deg, k, w, c]) => {
 const seed = Number(new URLSearchParams(location.search).get("seed")) || (Math.random() * 2 ** 32) >>> 0;
 const rand = rng(seed);
 const flora = createFlora(rand);
+const sound = createSound(flora.pads.length);
+const pan = (x) => (x / aspect * 2 - 1) * 0.6;  // where a sound sits, left to right
 let aspect = 1, koi = null;
 let gbuf = null, shadow = null, bed = null;
 let ripples = [null, null];  // [0] holds the current state; the pair swaps each step
@@ -231,6 +234,9 @@ function trackSplashes(dt) {
   // One splash where the pointer goes in, then another every so often along a drag.
   const s = pointer.splash;
   if (s && Math.hypot(pointer.x - s.x, pointer.y - s.y) < 0.06) return;
+  // Going in makes a plop (unless it landed on a pad, which has sounded its
+  // note); drawing along makes a quieter wash.
+  if (s) sound.splash(pan(pointer.x), 0.3); else if (!pointer.onPad) sound.splash(pan(pointer.x), 1);
   pointer.splash = { x: pointer.x, y: pointer.y, age: 0 };
   splashes.push(pointer.splash);
 }
@@ -243,7 +249,22 @@ function place(e) {
 canvas.addEventListener("pointerdown", (e) => {
   if (e.button !== 0) return;
   place(e);
-  Object.assign(pointer, { id: e.pointerId, px: pointer.x, py: pointer.y, down: true, lifted: false, steps: 0, splash: null });
+  Object.assign(pointer, {
+    id: e.pointerId, px: pointer.x, py: pointer.y, down: true, lifted: false, steps: 0, splash: null, onPad: false,
+  });
+  // A press on a pad plays its note; on the pad with the speaker, it also
+  // turns the sound on or off.
+  const pad = padAt(flora, pointer.x, pointer.y, time, aspect);
+  pointer.onPad = !!pad;
+  if (pad === flora.speaker) sound.toggle();
+  if (pad) sound.note(pad.note, pan(pointer.x), 1);
+});
+// The speaker pad is a button, so the cursor says so.
+canvas.addEventListener("pointermove", (e) => {
+  if (pointer.down) return;
+  const r = canvas.getBoundingClientRect();
+  const over = padAt(flora, ((e.clientX - r.left) / r.width) * aspect, 1 - (e.clientY - r.top) / r.height, time, aspect);
+  canvas.style.cursor = over === flora.speaker ? "pointer" : "";
 });
 // A move with no button held means the release was missed (a menu opened,
 // say), so it counts as one.
@@ -253,7 +274,7 @@ addEventListener("pointermove", (e) => {
 });
 // A lift waits until the press has lasted a few steps, so even the quickest
 // tap is felt, and felt the same at any frame rate.
-const lift = (e) => { if (e.pointerId === pointer.id) pointer.lifted = true; };
+const lift = (e) => { sound.wake(); if (e.pointerId === pointer.id) pointer.lifted = true; };
 addEventListener("pointerup", lift);
 addEventListener("pointercancel", lift);
 
@@ -306,7 +327,7 @@ function render(t) {
   under.upload();
 
   surface.batch.reset();
-  emitSurface(flora, surface.batch, t, aspect);
+  emitSurface(flora, surface.batch, t, aspect, sound.on);
   surface.upload();
 
   // 1. G-buffer. Height doubles as depth, so the higher thing always wins.
@@ -379,8 +400,15 @@ function tick(dt) {
   resize();
   trackSplashes(dt);
   const pond = { aspect, koi, splashes, dabs, rippleSpeed: RIPPLE_SPEED };
-  for (const k of koi) k.update(dt, time, pond);
+  for (const k of koi) {
+    const calm = k.fright, mouthed = dabs.length;
+    k.update(dt, time, pond);
+    if (k.fright > calm + 0.1) sound.dart(pan(k.x), k.fright);
+    if (dabs.length > mouthed) sound.gulp(pan(k.x));
+  }
   updatePlants(flora, koi, dt, time, aspect);
+  soundPads(flora, koi, time, aspect, (p, x, strength) => sound.note(p.note, pan(x), strength));
+  sound.update(dt);
   stepRipples(dt);
   render(time);
 }
@@ -393,7 +421,7 @@ requestAnimationFrame(frame);
 
 // For poking at from the console: step the simulation, or time the renderer.
 window.__pond = {
-  gl, tick, seed, flora, koi: () => koi, ripples: () => ripples[0], rippleFormat, now: () => time,
+  gl, tick, seed, flora, sound, koi: () => koi, ripples: () => ripples[0], rippleFormat, now: () => time,
   step(seconds) { for (let i = 0; i < seconds * 60; i++) tick(1 / 60); },
   bench(frames = 120) {
     const px = new Uint8Array(4);

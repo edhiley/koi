@@ -433,6 +433,29 @@ uniform vec2 uRes;
 uniform float uTime;
 out vec4 o;
 
+float toLine(vec2 p, vec2 a, vec2 b) {
+  vec2 pa = p - a, ba = b - a;
+  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
+}
+
+// Distance to the strokes of a small speaker drawn within -1..1: its outline,
+// then two arcs of sound if it is on, or a cross if it is off.
+float speaker(vec2 q, bool on) {
+  vec2 h = vec2(q.x, abs(q.y));
+  float d = min(min(toLine(h, vec2(-0.95, 0.0), vec2(-0.95, 0.27)), toLine(h, vec2(-0.95, 0.27), vec2(-0.58, 0.27))),
+                min(toLine(h, vec2(-0.58, 0.27), vec2(-0.12, 0.68)), toLine(h, vec2(-0.12, 0.68), vec2(-0.12, 0.0))));
+  if (on) {
+    vec2 c = q - vec2(-0.05, 0.0);
+    float r = length(c);
+    float arcs = min(abs(r - 0.42), abs(r - 0.82));
+    d = min(d, max(arcs, (0.70 * r - c.x) * 0.9));  // only the part fanning out to the right
+  } else {
+    vec2 c = q - vec2(0.48, 0.0);
+    d = min(d, max(min(abs(c.x - c.y), abs(c.x + c.y)) * 0.7071, max(abs(c.x), abs(c.y)) - 0.27));
+  }
+  return d;
+}
+
 void main() {
   Shape s = shape();
   float aa = fwidth(s.e);
@@ -450,6 +473,16 @@ void main() {
     col *= 0.84 + 0.32 * fbm(vLocal * 4.0 + vPat.y * 31.0);
     float va = abs(fract(s.ang / 6.2832 * 15.0 + 0.5) - 0.5) * (6.2832 / 15.0) * s.r;
     float vein = (1.0 - smoothstep(0.004, 0.016, va)) * smoothstep(1.0, 0.75, s.r);
+    if (vPat.x > 0.5) {
+      // The sound switch: a small speaker grown into the leaf. It is drawn as
+      // more vein, as fine and as pale as the rest, and the veins nearest thin
+      // out to leave it room. It sits on the side away from the notch.
+      const float SIZE = 0.21;
+      float ca = cos(vPat.z), sa = sin(vPat.z);
+      vec2 q = mat2(ca, sa, -sa, ca) * (vLocal - vec2(-0.44, 0.0)) / SIZE;
+      vein *= smoothstep(0.7, 1.6, length(q));
+      vein = max(vein, 1.0 - smoothstep(0.004, 0.016, speaker(q, vPat.x > 1.5) * SIZE));
+    }
     col = mix(col, col * 1.45 + 0.015, vein * 0.55);
     col = mix(col, vec3(0.30, 0.24, 0.07), smoothstep(0.86, 1.0, s.r * s.r) * 0.45);
     nl = vLocal * 0.30 + vec2(0.0, vein * 0.1);
