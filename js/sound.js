@@ -1,4 +1,4 @@
-// Sound: all of it made here, none of it recorded. A bed of quiet water, small
+// Sound: all of it made here, none of it recorded. A low rumble of water, small
 // noises for things that move, and a plucked string for each lily pad.
 
 const ROOT = 196;               // the lowest pad's note, Hz (the G below middle C)
@@ -7,6 +7,7 @@ const SCALE = [0, 2, 5, 7, 9];  // semitones above it; any two of these sit well
 const LEVEL = 0.8;              // overall volume, 0..1
 const RING = 6;                 // seconds a plucked note takes to die away altogether; it is under the water's hush in about half that
 const BRIGHT = 0.12;             // how quickly a note loses its brightness: 0.5 is a dull thud, 0.05 rings like wire
+const RUMBLE = 0.10;             // how loud the low rumble of the water is; 0 for none
 const DRIPS = 0.5;              // small drips and bubbles in the background, per second
 
 const dice = (lo, hi) => lo + Math.random() * (hi - lo);
@@ -103,35 +104,20 @@ export function build(ctx, pads) {
     s.start(t, dice(0, 3), rise + fall + 0.05);
   };
 
-  // The bed: a low hush that never stops, and a lapping that comes and goes.
-  const water = ctx.createBufferSource();
+  // The bed: a low rumble that never stops, with nothing hissy in it.
+  const water = ctx.createBufferSource(), deep = ctx.createBiquadFilter(), bed = ctx.createGain();
   water.buffer = noise; water.loop = true;
-  const hush = ctx.createBiquadFilter(), hushLevel = ctx.createGain();
-  hush.type = "lowpass"; hush.frequency.value = 420;
-  hushLevel.gain.value = 0.10;
-  water.connect(hush).connect(hushLevel).connect(out);
-  const lap = ctx.createBiquadFilter(), lapLevel = ctx.createGain();
-  lap.type = "bandpass"; lap.frequency.value = 1100; lap.Q.value = 0.9;
-  lapLevel.gain.value = 0.028;
-  water.connect(lap).connect(lapLevel).connect(out);
-  for (const [hz, depth] of [[0.13, 0.016], [0.31, 0.009]]) {
-    const o = ctx.createOscillator(), g = ctx.createGain();
-    o.frequency.value = hz; g.gain.value = depth;
-    o.connect(g).connect(lapLevel.gain);
-    o.start();
-  }
+  deep.type = "lowpass"; deep.frequency.value = 260;
+  bed.gain.value = RUMBLE;
+  water.connect(deep).connect(bed).connect(out);
   water.start();
 
   return {
     out,
-    // The pointer going into the water (strength 1), or drawing through it (less).
-    splash(pan, strength) {
-      if (strength > 0.5) {
-        bubble(pan, dice(260, 340), 0.20, 0.13);
-        wash(pan, "bandpass", 1800, 0.11, 0.004, 0.16);
-      } else {
-        wash(pan, "bandpass", 2400, 0.22, 0.05, 0.28);
-      }
+    // The pointer going into the water.
+    splash(pan) {
+      bubble(pan, dice(260, 340), 0.20, 0.13);
+      wash(pan, "bandpass", 1800, 0.11, 0.004, 0.16);
     },
     // A fish mouthing at the surface.
     gulp(pan) { bubble(pan, dice(480, 760), 0.09); },

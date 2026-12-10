@@ -234,9 +234,9 @@ function trackSplashes(dt) {
   // One splash where the pointer goes in, then another every so often along a drag.
   const s = pointer.splash;
   if (s && Math.hypot(pointer.x - s.x, pointer.y - s.y) < 0.06) return;
-  // Going in makes a plop (unless it landed on a pad, which has sounded its
-  // note); drawing along makes a quieter wash.
-  if (s) sound.splash(pan(pointer.x), 0.3); else if (!pointer.onPad) sound.splash(pan(pointer.x), 1);
+  // Going in makes a plop, unless it landed on a pad, which has sounded its
+  // note. Drawing along is silent.
+  if (!s && !pointer.onPad) sound.splash(pan(pointer.x));
   pointer.splash = { x: pointer.x, y: pointer.y, age: 0 };
   splashes.push(pointer.splash);
 }
