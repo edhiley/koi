@@ -43,36 +43,23 @@ export function createFlora(rand) {
     });
   }
 
-  // Blossoms sit beside pads, so they find their own spot the same way.
+  // Each blossom belongs to a pad. It rests at that pad's edge, half on the
+  // leaf and away from the notch, and follows wherever the pad goes. Only a few
+  // pads have one, and only pads big enough to carry it.
   const lilies = [];
   tries = 0;
   while (lilies.length < 3 && tries++ < 400) {
     const host = pads[Math.floor(rand() * pads.length)];
     const r = rand.range(0.036, 0.05);
-    const a = rand.range(0, TAU);
-    const x = host.x + Math.cos(a) * (host.r + r) * 0.72, y = host.y + Math.sin(a) * (host.r + r);
-    if (x < 0.05 || x > 0.95 || y < 0.06 || y > 0.94) continue;
-    if (lilies.some((l) => Math.hypot((l.x - x) * 1.4, l.y - y) < 0.2)) continue;
-    lilies.push({
-      x, y, r, rot: rand.range(0, TAU), phase: rand.range(0, TAU), ...wander(rand), ...BLOSSOMS[lilies.length],
-    });
+    const a = rand.range(0.9, TAU - 0.9);  // where on the pad, measured round from its notch
+    if (host.r < r * 1.35 || lilies.some((l) => l.host === host)) continue;
+    if (host.x < 0.08 || host.x > 0.92 || host.y < 0.1 || host.y > 0.9) continue;
+    if (lilies.some((l) => Math.hypot((l.host.x - host.x) * 1.4, l.host.y - host.y) < 0.2)) continue;
+    lilies.push({ host, r, a, d: host.r * rand.range(0.65, 0.85), rot: rand.range(0, TAU), ...BLOSSOMS[lilies.length] });
   }
 
-  // Each pad has a note of its own: the bigger the pad, the lower the note.
+  // Each pad has a voice of its own: the bigger the pad, the lower its note.
   [...pads].sort((a, b) => b.r - a.r).forEach((p, i) => { p.note = i; });
-
-  // One pad carries the mute: the biggest that is clear of the
-  // blossoms and of the edges, judged for a narrow screen, where things crowd.
-  // It goes last in the list, so it is drawn over any neighbour that overlaps.
-  const NARROW = 0.45;
-  const clear = (p) => Math.min(
-    Math.min(p.x, 1 - p.x) * NARROW - p.r, Math.min(p.y, 1 - p.y) - p.r,
-    ...lilies.map((l) => Math.hypot((l.x - p.x) * NARROW, l.y - p.y) - l.r * 1.3 - p.r * 0.8));
-  const roomy = pads.filter((p) => clear(p) >= 0);
-  const speaker = roomy.length
-    ? roomy.reduce((a, b) => (b.r > a.r ? b : a))
-    : pads.reduce((a, b) => (clear(b) > clear(a) ? b : a));
-  pads.push(...pads.splice(pads.indexOf(speaker), 1));
 
   const tufts = [];
   for (let i = 0; i < 7; i++) {
@@ -89,7 +76,7 @@ export function createFlora(rand) {
     }
     tufts.push({ x: rand.range(0.06, 0.94), y: rand.range(0.06, 0.94), blades });
   }
-  return { pads, lilies, tufts, speaker };
+  return { pads, lilies, tufts };
 }
 
 const scale = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
@@ -194,7 +181,9 @@ export function soundPads(flora, koi, t, aspect, play) {
   }
 }
 
-export function emitSurface(flora, batch, t, aspect, soundOn) {
+const TRAIL = 1.5;  // seconds a blossom lags behind the pad it rests on
+
+export function emitSurface(flora, batch, t, aspect) {
   // Each part of a floating thing also carries the centre of the thing it
   // belongs to (s0, ds), which is where the renderer reads the waves and
   // ripples that nudge it.
@@ -205,13 +194,16 @@ export function emitSurface(flora, batch, t, aspect, soundOn) {
     batch.add({
       kind: PAD, x, y, ax: Math.cos(rot) * p.r, ay: Math.sin(rot) * p.r, hw: p.r,
       z: 1, s0: x, ds: y, seed: p.seed, c0: scale(PAD_LIGHT, p.shade), c1: scale(PAD_DARK, p.shade),
-      // The mute pad shows a speaker (1 silent, 2 sounding), kept upright by undoing the pad's own turn.
-      p0: p === flora.speaker ? (soundOn ? 2 : 1) : 0, thA: p.rot,
     });
   }
 
   for (const l of flora.lilies) {
-    const [x, y, rot] = bob(l);
+    // A blossom keeps to its place on its pad, but loosely: it is where the
+    // pad's drift and turn would have put it a moment ago, so it trails after
+    // the leaf. It also reads the water at its own centre, so a wave or a
+    // ripple reaches the two at slightly different times.
+    const [hx, hy, turn] = afloat(l.host, t - TRAIL, aspect);
+    const x = hx + Math.cos(turn + l.a) * l.d, y = hy + Math.sin(turn + l.a) * l.d, rot = turn + l.rot;
     const blob = (r, strength) => batch.add({
       kind: BLOB, x: x + 0.006, y: y - 0.005, ax: r, ay: 0, hw: r, z: 1, s0: x, ds: y, p0: strength, c0: [0, 0, 0],
     });

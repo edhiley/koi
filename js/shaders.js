@@ -412,10 +412,21 @@ void main() {
 
 export const SHADOW_FS = HEAD + PRIM_SHAPE + `
 uniform vec2 uChan;  // (1,0) underwater casters, (0,1) surface casters
+uniform float uLip;  // 1 to draw where the water climbs the edge of each pad, and nothing else
 out vec4 o;
+
+const float LIP_WIDTH = 0.0014;  // how far out from a pad's edge the water is still curved, world units
+
 void main() {
   Shape s = shape();
   int kind = int(vMisc.y + 0.5);
+  if (uLip > 0.5) {
+    // 1 under the pad, falling away to 0 over a short skirt of water around it.
+    if (kind != 3) discard;
+    float inside = min(s.e * 0.5, s.notch) * vFrame.w;  // roughly how far inside the pad's edge, world units
+    o = vec4(smoothstep(-LIP_WIDTH, 0.0, inside), 0.0, 0.0, 1.0);
+    return;
+  }
   float zc = vShape.y + vMisc.x * (clamp(vLocal.x, -1.0, 1.0) * 0.5 + 0.5);
   // The higher the caster, the wider and fainter the blur around its outline.
   float k = clamp(0.35 + 0.65 * zc, 0.0, 1.0);
@@ -434,32 +445,9 @@ uniform float uTime;
 out vec4 o;
 
 const float PAD_VEIN = 0.35;    // how proud the veins of a pad stand
-const float PAD_RIM = 0.55;     // how far its rim curls up
+const float PAD_RIM = 0.18;     // how far its rim curls up
 const float PAD_UNEVEN = 0.10;  // how uneven its surface is
 const float PAD_SHEEN = 0.60;   // how waxy it is: the strength of the sun's sheen on it
-
-float toLine(vec2 p, vec2 a, vec2 b) {
-  vec2 pa = p - a, ba = b - a;
-  return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
-}
-
-// Distance to the strokes of a small speaker drawn within -1..1: its outline,
-// then two arcs of sound if it is on, or a cross if it is off.
-float speaker(vec2 q, bool on) {
-  vec2 h = vec2(q.x, abs(q.y));
-  float d = min(min(toLine(h, vec2(-0.95, 0.0), vec2(-0.95, 0.27)), toLine(h, vec2(-0.95, 0.27), vec2(-0.58, 0.27))),
-                min(toLine(h, vec2(-0.58, 0.27), vec2(-0.12, 0.68)), toLine(h, vec2(-0.12, 0.68), vec2(-0.12, 0.0))));
-  if (on) {
-    vec2 c = q - vec2(-0.05, 0.0);
-    float r = length(c);
-    float arcs = min(abs(r - 0.42), abs(r - 0.82));
-    d = min(d, max(arcs, (0.70 * r - c.x) * 0.9));  // only the part fanning out to the right
-  } else {
-    vec2 c = q - vec2(0.48, 0.0);
-    d = min(d, max(min(abs(c.x - c.y), abs(c.x + c.y)) * 0.7071, max(abs(c.x), abs(c.y)) - 0.27));
-  }
-  return d;
-}
 
 void main() {
   Shape s = shape();
@@ -487,16 +475,6 @@ void main() {
     nl = round2 * sign(side) * flank * PAD_VEIN
        - out2 * smoothstep(0.62, 1.0, s.r) * PAD_RIM
        + vec2(sin(vLocal.y * 5.3 + vPat.y * 40.0), cos(vLocal.x * 4.6 + vPat.y * 23.0)) * PAD_UNEVEN;
-    if (vPat.x > 0.5) {
-      // The mute: a small speaker grown into the leaf. It is drawn as
-      // more vein, as fine and as pale as the rest, and the veins nearest thin
-      // out to leave it room. It sits on the side away from the notch.
-      const float SIZE = 0.21;
-      float ca = cos(vPat.z), sa = sin(vPat.z);
-      vec2 q = mat2(ca, sa, -sa, ca) * (vLocal - vec2(-0.44, 0.0)) / SIZE;
-      vein *= smoothstep(0.7, 1.6, length(q));
-      vein = max(vein, 1.0 - smoothstep(0.004, 0.016, speaker(q, vPat.x > 1.5) * SIZE));
-    }
     col = mix(col, col * 1.45 + 0.015, vein * 0.55);
     col = mix(col, vec3(0.30, 0.24, 0.07), smoothstep(0.86, 1.0, s.r * s.r) * 0.45);
     gloss = PAD_SHEEN; shine = 26.0;
@@ -531,6 +509,7 @@ void main() {
 
 export const COMPOSITE_FS = HEAD + NOISE + LIGHT + WATER + `
 uniform sampler2D uAlb, uDat, uBedA, uBedB, uShadow;
+uniform sampler2D uLip;  // 1 under each pad, falling to 0 just beyond its edge
 uniform vec2 uWorld;
 uniform vec2 uLightOff;
 in vec2 vUv;
@@ -540,6 +519,8 @@ const float REFRACT = 0.5;      // how far the surface bends what lies beneath
 const float FOCUS = 2.4;        // caustic focus at the bed
 const float CAUSTIC = 0.85;      // caustic contrast
 const float SHADOW_BLUR = 0.004; // blur radius of shadows on the bed, world units
+const float LIP = 0.00002;       // how high the water climbs the edge of a pad, world units
+const float WATERLINE = 0.20;    // how dark the line of water is where it meets a pad
 const float FISH_CAUSTIC = 0.45; // how much of the bed's dancing light also shows on things swimming above it
 const float FISH_SHEEN = 0.40;   // the wet highlight along a fish's back
 const vec3 ABSORB = vec3(1.25, 0.45, 0.62);
@@ -593,6 +574,14 @@ void main() {
   vec2 p = vUv * uWorld;
   vec2 g; vec3 hs;
   wave(p, g, hs);
+  // A pad sits in the water, not on it: the surface climbs its edge in a
+  // narrow curve, which bends what lies beneath, catches the light on the
+  // sunward side and leaves a dark line on the other.
+  vec2 le = 1.0 / vec2(textureSize(uLip, 0));
+  float lr = texture(uLip, vUv + vec2(le.x, 0.0)).r, ll = texture(uLip, vUv - vec2(le.x, 0.0)).r;
+  float lu = texture(uLip, vUv + vec2(0.0, le.y)).r, ld = texture(uLip, vUv - vec2(0.0, le.y)).r;
+  g += LIP * vec2(lr - ll, lu - ld) / (2.0 * le * uWorld);
+  float lip = 0.25 * (lr + ll + lu + ld);
   vec2 q = p + g * REFRACT;
   vec2 uv = q / uWorld;
 
@@ -638,6 +627,8 @@ void main() {
     vec3 obj = alb.rgb * (AMB_COL * (0.3 + 0.7 * n.z * n.z) + light * diff) + light * spec * FISH_SHEEN * alb.a;
     col = col * (1.0 - alb.a) + absorb(obj, 1.0 - z, alb.a);
   }
+
+  col *= 1.0 - WATERLINE * lip;
 
   // The surface itself: wave faces tilted toward the light pick up a little sky.
   vec3 ns = normalize(vec3(-g * 22.0, 1.0));

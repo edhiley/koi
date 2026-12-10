@@ -183,7 +183,7 @@ const flora = createFlora(rand);
 const sound = createSound(flora.pads.length);
 const pan = (x) => (x / aspect * 2 - 1) * 0.6;  // where a sound sits, left to right
 let aspect = 1, koi = null;
-let gbuf = null, shadow = null, bed = null;
+let gbuf = null, shadow = null, bed = null, lip = null;
 let ripples = [null, null];  // [0] holds the current state; the pair swaps each step
 
 function resize() {
@@ -195,9 +195,10 @@ function resize() {
   aspect = w / h;
   if (!koi) koi = createKoi(rand, KOI_COUNT, aspect);
 
-  dispose(gbuf); dispose(shadow); dispose(bed);
+  dispose(gbuf); dispose(shadow); dispose(bed); dispose(lip);
   gbuf = target(w, h, 2, true);
   shadow = target(w >> 1, h >> 1, 1, false);
+  lip = target(w, h, 1, false, gl.R8);
   bed = target(w, h, 2, false);
   ripples.forEach(dispose);
   ripples = [0, 1].map(() => target(Math.round(RIPPLE_ROWS * aspect), RIPPLE_ROWS, 1, false, rippleFormat || gl.RGBA8));
@@ -252,19 +253,23 @@ canvas.addEventListener("pointerdown", (e) => {
   Object.assign(pointer, {
     id: e.pointerId, px: pointer.x, py: pointer.y, down: true, lifted: false, steps: 0, splash: null, onPad: false,
   });
-  // Any press brings the sound in. The pad with the speaker turns it off, or
-  // back on if it is off already. A press on any pad plays that pad's note.
+  // Any press brings the sound in. A press on a pad sets it playing a rhythm
+  // of its own, or stops it if it was playing.
   const pad = padAt(flora, pointer.x, pointer.y, time, aspect);
   pointer.onPad = !!pad;
-  if (pad === flora.speaker && sound.on) sound.mute(); else sound.start();
-  if (pad) sound.note(pad.note, pan(pointer.x), 1);
+  sound.start();
+  showSound();
+  if (pad) sound.press(pad.note, pan(pointer.x));
 });
-// The speaker pad is a button, so the cursor says so.
-canvas.addEventListener("pointermove", (e) => {
-  if (pointer.down) return;
-  const r = canvas.getBoundingClientRect();
-  const over = padAt(flora, ((e.clientX - r.left) / r.width) * aspect, 1 - (e.clientY - r.top) / r.height, time, aspect);
-  canvas.style.cursor = over === flora.speaker ? "pointer" : "";
+// The speaker in the corner turns the sound off, or back on. The arrow beside
+// it stops every pad that is playing.
+const mute = document.getElementById("mute"), reset = document.getElementById("reset");
+const showSound = () => mute.classList.toggle("on", sound.on);
+mute.hidden = reset.hidden = !window.AudioContext;
+reset.addEventListener("click", () => sound.reset());
+mute.addEventListener("click", () => {
+  if (sound.on) sound.mute(); else sound.start();
+  showSound();
 });
 // A move with no button held means the release was missed (a menu opened,
 // say), so it counts as one.
@@ -327,7 +332,7 @@ function render(t) {
   under.upload();
 
   surface.batch.reset();
-  emitSurface(flora, surface.batch, t, aspect, sound.on);
+  emitSurface(flora, surface.batch, t, aspect);
   surface.upload();
 
   // 1. G-buffer. Height doubles as depth, so the higher thing always wins.
@@ -353,6 +358,7 @@ function render(t) {
   gl.uniform2f(shadowProg.u.uWorld, aspect, 1);
   gl.uniform2f(shadowProg.u.uLightOff, LIGHT_OFF[0], LIGHT_OFF[1]);
   gl.uniform1f(shadowProg.u.uGrow, 0.10);
+  gl.uniform1f(shadowProg.u.uLip, 0);
   gl.uniform1f(shadowProg.u.uTime, t);
   gl.uniform4fv(shadowProg.u.uWaves, waveData);
   bindTextures(shadowProg, { uRipple: ripples[0].tex[0] });
@@ -360,6 +366,15 @@ function render(t) {
   under.draw();
   gl.uniform2f(shadowProg.u.uChan, 0, 1);
   gl.uniform1f(shadowProg.u.uFloat, 1);  // pads and blossoms ride the water, and so do their shadows
+  surface.draw();
+  // The pads once more, straight down and at full sharpness, as the curve of
+  // water at their edges.
+  gl.bindFramebuffer(gl.FRAMEBUFFER, lip.fbo);
+  gl.viewport(0, 0, w, h);
+  gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, 0]);
+  gl.uniform2f(shadowProg.u.uLightOff, 0, 0);
+  gl.uniform1f(shadowProg.u.uGrow, 0.20);
+  gl.uniform1f(shadowProg.u.uLip, 1);
   surface.draw();
   gl.uniform1f(shadowProg.u.uFloat, 0);
 
@@ -373,7 +388,7 @@ function render(t) {
   gl.uniform1f(compProg.u.uTime, t);
   gl.uniform4fv(compProg.u.uWaves, waveData);
   bindTextures(compProg, {
-    uAlb: gbuf.tex[0], uDat: gbuf.tex[1], uBedA: bed.tex[0], uBedB: bed.tex[1], uShadow: shadow.tex[0],
+    uAlb: gbuf.tex[0], uDat: gbuf.tex[1], uBedA: bed.tex[0], uBedB: bed.tex[1], uShadow: shadow.tex[0], uLip: lip.tex[0],
     uRipple: ripples[0].tex[0],
   });
   gl.bindVertexArray(emptyVao);
