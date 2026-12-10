@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- A koi seen from above in a round pond, built from the same ellipses as the real ones. -->
+  <circle cx="32" cy="32" r="32" fill="#0f4f4c"/>
+  <circle cx="32" cy="32" r="32" fill="#2f8f7f" opacity="0.35"/>
+  <g transform="rotate(-38 32 32)">
+    <!-- tail lobes and side fins -->
+    <ellipse cx="11" cy="26" rx="9" ry="4" transform="rotate(28 11 26)" fill="#f6efe4" opacity="0.85"/>
+    <ellipse cx="11" cy="38" rx="9" ry="4" transform="rotate(-28 11 38)" fill="#f6efe4" opacity="0.85"/>
+    <ellipse cx="38" cy="21" rx="7" ry="3.5" transform="rotate(35 38 21)" fill="#f6efe4" opacity="0.85"/>
+    <ellipse cx="38" cy="43" rx="7" ry="3.5" transform="rotate(-35 38 43)" fill="#f6efe4" opacity="0.85"/>
+    <!-- body, tapering to the tail -->
+    <path d="M56 32 C56 24 46 21 36 23 C26 25 18 29 14 32 C18 35 26 39 36 41 C46 43 56 40 56 32 Z" fill="#f6efe4"/>
+    <!-- markings -->
+    <ellipse cx="46" cy="32" rx="6" ry="5" fill="#e8501a"/>
+    <ellipse cx="28" cy="31" rx="7" ry="4" fill="#e8501a"/>
+  </g>
+</svg>
