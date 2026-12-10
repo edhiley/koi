@@ -252,11 +252,11 @@ canvas.addEventListener("pointerdown", (e) => {
   Object.assign(pointer, {
     id: e.pointerId, px: pointer.x, py: pointer.y, down: true, lifted: false, steps: 0, splash: null, onPad: false,
   });
-  // A press on a pad plays its note; on the pad with the speaker, it also
-  // turns the sound on or off.
+  // Any press brings the sound in. The pad with the speaker turns it off, or
+  // back on if it is off already. A press on any pad plays that pad's note.
   const pad = padAt(flora, pointer.x, pointer.y, time, aspect);
   pointer.onPad = !!pad;
-  if (pad === flora.speaker) sound.toggle();
+  if (pad === flora.speaker && sound.on) sound.mute(); else sound.start();
   if (pad) sound.note(pad.note, pan(pointer.x), 1);
 });
 // The speaker pad is a button, so the cursor says so.
@@ -401,9 +401,8 @@ function tick(dt) {
   trackSplashes(dt);
   const pond = { aspect, koi, splashes, dabs, rippleSpeed: RIPPLE_SPEED };
   for (const k of koi) {
-    const calm = k.fright, mouthed = dabs.length;
+    const mouthed = dabs.length;
     k.update(dt, time, pond);
-    if (k.fright > calm + 0.1) sound.dart(pan(k.x), k.fright);
     if (dabs.length > mouthed) sound.gulp(pan(k.x));
   }
   updatePlants(flora, koi, dt, time, aspect);

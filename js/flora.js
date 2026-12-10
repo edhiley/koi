@@ -61,7 +61,7 @@ export function createFlora(rand) {
   // Each pad has a note of its own: the bigger the pad, the lower the note.
   [...pads].sort((a, b) => b.r - a.r).forEach((p, i) => { p.note = i; });
 
-  // One pad carries the sound switch: the biggest that is clear of the
+  // One pad carries the mute: the biggest that is clear of the
   // blossoms and of the edges, judged for a narrow screen, where things crowd.
   // It goes last in the list, so it is drawn over any neighbour that overlaps.
   const NARROW = 0.45;
@@ -205,7 +205,7 @@ export function emitSurface(flora, batch, t, aspect, soundOn) {
     batch.add({
       kind: PAD, x, y, ax: Math.cos(rot) * p.r, ay: Math.sin(rot) * p.r, hw: p.r,
       z: 1, s0: x, ds: y, seed: p.seed, c0: scale(PAD_LIGHT, p.shade), c1: scale(PAD_DARK, p.shade),
-      // The switch pad shows a speaker (1 silent, 2 sounding), kept upright by undoing the pad's own turn.
+      // The mute pad shows a speaker (1 silent, 2 sounding), kept upright by undoing the pad's own turn.
       p0: p === flora.speaker ? (soundOn ? 2 : 1) : 0, thA: p.rot,
     });
   }

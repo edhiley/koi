@@ -7,6 +7,7 @@ const SCALE = [0, 2, 5, 7, 9];  // semitones above it; any two of these sit well
 const LEVEL = 0.8;              // overall volume, 0..1
 const RING = 6;                 // seconds a plucked note takes to die away altogether; it is under the water's hush in about half that
 const BRIGHT = 0.12;             // how quickly a note loses its brightness: 0.5 is a dull thud, 0.05 rings like wire
+const PLUCK = 0.12;              // how hard the string is plucked: 1 is a sharp pick, 0.05 a soft thumb
 const RUMBLE = 0.10;             // how loud the low rumble of the water is; 0 for none
 const DRIPS = 0.5;              // small drips and bubbles in the background, per second
 
@@ -40,8 +41,14 @@ function pluck(ctx, hz) {
   const sr = ctx.sampleRate, n = Math.round(sr / hz - dull);
   const buffer = ctx.createBuffer(1, Math.round(RING * 0.7 * sr), sr);
   const d = buffer.getChannelData(0);
-  let soft = 0, mean = 0;
-  for (let i = 0; i < n; i++) { soft += 0.3 * (Math.random() * 2 - 1 - soft); d[i] = soft; mean += soft / n; }
+  // The burst is smoothed twice over, like a string plucked with the pad of a
+  // finger and not a pick.
+  let soft = 0, softer = 0, mean = 0;
+  for (let i = 0; i < n; i++) {
+    soft += PLUCK * (Math.random() * 2 - 1 - soft);
+    softer += PLUCK * (soft - softer);
+    d[i] = softer; mean += softer / n;
+  }
   for (let i = 0; i < n; i++) d[i] -= mean;
   const loss = Math.exp(-6.9 / (hz * RING));
   for (let i = n; i < d.length; i++) d[i] = loss * ((1 - dull) * d[i - n] + dull * (d[i - n - 1] || 0));
@@ -121,17 +128,17 @@ export function build(ctx, pads) {
     },
     // A fish mouthing at the surface.
     gulp(pan) { bubble(pan, dice(480, 760), 0.09); },
-    // A fish bolting.
-    dart(pan, strength) { wash(pan, "bandpass", 520, 0.55 * strength, 0.06, 0.45); },
     // A fish passing under pad number i (0 is the lowest note).
     note(i, pan, strength) {
       const s = ctx.createBufferSource(), g = ctx.createGain(), t = ctx.currentTime;
       const string = strings[i % strings.length];
       s.buffer = string.buffer;
       // Struck a shade sharp, settling at once: the bend of a pressed string.
-      s.playbackRate.setValueAtTime(string.rate * 1.008, t);
+      s.playbackRate.setValueAtTime(string.rate * 1.004, t);
       s.playbackRate.exponentialRampToValueAtTime(string.rate, t + 0.15);
-      g.gain.value = 0.10 * strength;
+      // It comes in over a few thousandths of a second, so there is no click.
+      g.gain.setValueAtTime(0, t);
+      g.gain.linearRampToValueAtTime(0.10 * strength, t + 0.008);
       s.connect(g).connect(place(pan, 0.5));
       s.start(t);
     },
@@ -142,8 +149,8 @@ export function build(ctx, pads) {
   };
 }
 
-// The pond's sound, off until asked for: a browser will not play anything
-// before the visitor has clicked or tapped.
+// The pond's sound. A browser will not play anything before the visitor has
+// clicked or tapped, so it stays silent until start() is called from a press.
 export function createSound(pads) {
   let ctx = null, kit = null, on = false;
   const when = (name) => (...args) => { if (on && ctx.state === "running") kit[name](...args); };
@@ -154,24 +161,30 @@ export function createSound(pads) {
   return {
     get on() { return on; },
     get state() { return ctx ? ctx.state : "unused"; },  // "running" once the browser has let it play
-    toggle() {
-      if (!window.AudioContext) return;
-      on = !on;
+    start() {
+      if (on || !window.AudioContext) return;
+      on = true;
       if (!ctx) {
         ctx = new AudioContext();
         kit = build(ctx, pads);
         kit.out.gain.value = 0;
       }
-      if (on) ctx.resume();
-      kit.out.gain.setTargetAtTime(on ? LEVEL : 0, ctx.currentTime, on ? 0.02 : 0.12);
-      if (!on) setTimeout(() => { if (!on) ctx.suspend(); }, 700);
+      ctx.resume();
+      kit.out.gain.setTargetAtTime(LEVEL, ctx.currentTime, 0.02);
+    },
+    mute() {
+      if (!on) return;
+      on = false;
+      kit.out.gain.setTargetAtTime(0, ctx.currentTime, 0.12);
+      setTimeout(() => { if (!on) ctx.suspend(); }, 700);
     },
     // A touch only counts as permission to play once the finger lifts, so the
     // release asks again.
     wake() { if (on && ctx.state !== "running" && !document.hidden) ctx.resume(); },
-    splash: when("splash"), gulp: when("gulp"), dart: when("dart"), update: when("update"),
-    // A note is kept even while the sound is still starting up, so the press
-    // that turns the sound on is answered by that pad's own note.
+    gulp: when("gulp"), update: when("update"),
+    // What a press makes is kept even while the sound is still starting up, so
+    // the press that starts the sound is answered by its own plunk or note.
+    splash(...args) { if (on) kit.splash(...args); },
     note(...args) { if (on) kit.note(...args); },
   };
 }

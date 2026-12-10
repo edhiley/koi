@@ -433,6 +433,11 @@ uniform vec2 uRes;
 uniform float uTime;
 out vec4 o;
 
+const float PAD_VEIN = 0.35;    // how proud the veins of a pad stand
+const float PAD_RIM = 0.55;     // how far its rim curls up
+const float PAD_UNEVEN = 0.10;  // how uneven its surface is
+const float PAD_SHEEN = 0.60;   // how waxy it is: the strength of the sun's sheen on it
+
 float toLine(vec2 p, vec2 a, vec2 b) {
   vec2 pa = p - a, ba = b - a;
   return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0.0, 1.0));
@@ -471,10 +476,19 @@ void main() {
     cov *= clamp(s.notch / s.px, 0.0, 1.0);
     col = mix(vCol0, vCol1, s.r * s.r);
     col *= 0.84 + 0.32 * fbm(vLocal * 4.0 + vPat.y * 31.0);
-    float va = abs(fract(s.ang / 6.2832 * 15.0 + 0.5) - 0.5) * (6.2832 / 15.0) * s.r;
+    float side = fract(s.ang / 6.2832 * 15.0 + 0.5) - 0.5;  // which side of the nearest vein
+    float va = abs(side) * (6.2832 / 15.0) * s.r;
     float vein = (1.0 - smoothstep(0.004, 0.016, va)) * smoothstep(1.0, 0.75, s.r);
+    // The leaf is not flat. Each vein stands a little proud, so it has a lit
+    // side and a shaded one; the rim curls up; and the whole surface is
+    // slightly uneven, which breaks the sheen into soft patches.
+    vec2 out2 = vLocal / max(s.r, 0.001), round2 = vec2(-out2.y, out2.x);
+    float flank = (1.0 - smoothstep(0.004, 0.030, va)) * smoothstep(1.0, 0.75, s.r) * smoothstep(0.05, 0.25, s.r);
+    nl = round2 * sign(side) * flank * PAD_VEIN
+       - out2 * smoothstep(0.62, 1.0, s.r) * PAD_RIM
+       + vec2(sin(vLocal.y * 5.3 + vPat.y * 40.0), cos(vLocal.x * 4.6 + vPat.y * 23.0)) * PAD_UNEVEN;
     if (vPat.x > 0.5) {
-      // The sound switch: a small speaker grown into the leaf. It is drawn as
+      // The mute: a small speaker grown into the leaf. It is drawn as
       // more vein, as fine and as pale as the rest, and the veins nearest thin
       // out to leave it room. It sits on the side away from the notch.
       const float SIZE = 0.21;
@@ -485,8 +499,7 @@ void main() {
     }
     col = mix(col, col * 1.45 + 0.015, vein * 0.55);
     col = mix(col, vec3(0.30, 0.24, 0.07), smoothstep(0.86, 1.0, s.r * s.r) * 0.45);
-    nl = vLocal * 0.30 + vec2(0.0, vein * 0.1);
-    gloss = 0.35; shine = 18.0;
+    gloss = PAD_SHEEN; shine = 26.0;
   } else if (kind == 4) {
     float t = u * 0.5 + 0.5;
     col = mix(vCol0, vCol1, smoothstep(0.0, 1.0, t));
@@ -527,6 +540,8 @@ const float REFRACT = 0.5;      // how far the surface bends what lies beneath
 const float FOCUS = 2.4;        // caustic focus at the bed
 const float CAUSTIC = 0.85;      // caustic contrast
 const float SHADOW_BLUR = 0.004; // blur radius of shadows on the bed, world units
+const float FISH_CAUSTIC = 0.45; // how much of the bed's dancing light also shows on things swimming above it
+const float FISH_SHEEN = 0.40;   // the wet highlight along a fish's back
 const vec3 ABSORB = vec3(1.25, 0.45, 0.62);
 const vec3 SCATTER = vec3(0.010, 0.050, 0.046);
 
@@ -612,11 +627,15 @@ void main() {
     float shade = 1.0 - 0.58 * texture(uShadow, qo / uWorld).g;
     vec2 g3; vec3 h3;
     wave(qo, g3, h3);
-    vec3 light = SUN_COL * shade * sun * caustic(h3, 1.0 - z);
-    float diff = max((dot(n, SUN_DIR) + 0.2) / 1.2, 0.0);
+    // The light on a fish has come through the same surface, so the bright
+    // lines play over its back as they do over the bed: fainter the nearer it
+    // swims to the top, but never gone.
+    vec3 light = SUN_COL * shade * sun * caustic(h3, mix(1.0 - z, 1.0, FISH_CAUSTIC));
+    float diff = max((dot(n, SUN_DIR) + 0.08) / 1.08, 0.0);
     vec3 hv = normalize(SUN_DIR + vec3(0.0, 0.0, 1.0));
-    float spec = pow(max(dot(n, hv), 0.0), 36.0) * dat.a;
-    vec3 obj = alb.rgb * (AMB_COL * (0.5 + 0.5 * n.z) + light * diff) + light * spec * 0.22 * alb.a;
+    float spec = pow(max(dot(n, hv), 0.0), 20.0) * dat.a;
+    // A round body's flanks see less of the sky than its back does.
+    vec3 obj = alb.rgb * (AMB_COL * (0.3 + 0.7 * n.z * n.z) + light * diff) + light * spec * FISH_SHEEN * alb.a;
     col = col * (1.0 - alb.a) + absorb(obj, 1.0 - z, alb.a);
   }
 
